@@ -33,6 +33,8 @@ You can also copy the plugin into `blocks/panopto` on the server and visit **Sit
 4. Save changes.
 5. On each course that should use Panopto, turn editing on, add the **Panopto** block, and provision (or select) a Panopto folder.
 
+Selecting an existing folder, syncing, or unprovisioning requires `block/panopto:provision_course` in that course. Block editors without this capability can still change the block’s placement, but they won’t see the folder selector or provisioning links.
+
 Until a course is provisioned, the other Panopto plugins will not have a folder to launch into.
 
 ## Related plugins

@@ -41,42 +41,41 @@ class block_panopto_edit_form extends block_edit_form {
      * @param array $mform
      */
     protected function specific_definition($mform) {
-        global $COURSE, $CFG;
+        global $CFG;
 
-        // Construct the Panopto data proxy object.
-        $panoptodata = new \panopto_data($COURSE->id);
+        $courseid = $this->page->course->id;
+        $panoptodata = new \panopto_data($courseid);
 
         if (!empty($panoptodata->servername) && !empty($panoptodata->instancename) && !empty($panoptodata->applicationkey)) {
-            $mform->addElement('header', 'configheader', get_string('block_edit_header', 'block_panopto'));
-            $mform->addHelpButton('configheader', 'block_edit_header', 'block_panopto');
+            $context = context_course::instance($courseid);
+            if (has_capability('block/panopto:provision_course', $context)) {
+                $mform->addElement('header', 'configheader', get_string('block_edit_header', 'block_panopto'));
+                $mform->addHelpButton('configheader', 'block_edit_header', 'block_panopto');
 
-            $provisionurl = $this->get_sync_course_url();
-            $addtopanopto = get_string('add_to_panopto', 'block_panopto');
-            $unprovisionurl = "$CFG->wwwroot/blocks/panopto/unprovision_course_internal.php?id=" . $COURSE->id;
-            $unprovisionfrommoodle = get_string('unprovision_from_moodle', 'block_panopto');
-            $or = get_string('or', 'block_panopto');
-            $html = "<a href='$unprovisionurl'>$unprovisionfrommoodle</a><br><br>";
-            $html .= "-- $or --<br><br>";
-            $html .= "<a href='$provisionurl'>$addtopanopto</a><br><br>";
-            $html .= "-- $or --<br><br>";
-            $mform->addElement('html', $html);
+                $provisionurl = $this->get_sync_course_url();
+                $addtopanopto = get_string('add_to_panopto', 'block_panopto');
+                $unprovisionurl = "$CFG->wwwroot/blocks/panopto/unprovision_course_internal.php?id=" . $courseid;
+                $unprovisionfrommoodle = get_string('unprovision_from_moodle', 'block_panopto');
+                $or = get_string('or', 'block_panopto');
+                $html = "<a href='$unprovisionurl'>$unprovisionfrommoodle</a><br><br>";
+                $html .= "-- $or --<br><br>";
+                $html .= "<a href='$provisionurl'>$addtopanopto</a><br><br>";
+                $html .= "-- $or --<br><br>";
+                $mform->addElement('html', $html);
 
-            $courselist = $panoptodata->get_course_options();
-
-            $mform->addElement(
-                'select',
-                'config_course',
-                get_string('existing_course', 'block_panopto'),
-                $courselist['courses']
-            );
-            $mform->addHelpButton('config_course', 'existing_course', 'block_panopto');
-            $mform->setDefault('config_course', $courselist['selected']);
-
-            // Set course context to get roles.
-            $context = context_course::instance($COURSE->id);
+                $courselist = $panoptodata->get_course_options();
+                $mform->addElement(
+                    'select',
+                    'config_course',
+                    get_string('existing_course', 'block_panopto'),
+                    $courselist['courses']
+                );
+                $mform->addHelpButton('config_course', 'existing_course', 'block_panopto');
+                $mform->setDefault('config_course', $courselist['selected']);
+            }
 
             // Get current role mappings.
-            $currentmappings = $panoptodata->get_course_role_mappings($COURSE->id);
+            $currentmappings = $panoptodata->get_course_role_mappings($courseid);
 
             // Get roles that current user may assign in this course.
             $currentcourseroles = get_all_roles($context);
@@ -164,9 +163,15 @@ class block_panopto_edit_form extends block_edit_form {
      */
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
+        if (empty($data['config_course'])) {
+            return $errors;
+        }
+
+        $courseid = $this->page->course->id;
+        require_capability('block/panopto:provision_course', context_course::instance($courseid));
 
         // Check to determine if folder is inheriting permissions.
-        $panoptodata = new \panopto_data($this->page->course->id);
+        $panoptodata = new \panopto_data($courseid);
         $isfolderinheritingpermissions = $panoptodata->is_folder_inheriting_permissions($data['config_course']);
 
         // If folder is inheriting permissions, display error.
