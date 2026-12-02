@@ -134,6 +134,73 @@ final class block_panopto_test extends \advanced_testcase {
     }
 
     /**
+     * An editing teacher can still configure the block without being able to change its folder.
+     *
+     * @param int $permission Course-level override for the editing teacher role.
+     * @return void
+     * @dataProvider restricted_provision_permissions
+     * @covers \block_panopto_edit_form::specific_definition
+     * @covers \block_panopto_edit_form::validation
+     * @covers \block_panopto::instance_config_save
+     */
+    public function test_restricted_teacher_cannot_select_or_save_a_folder(int $permission): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        require_once($CFG->dirroot . '/blocks/edit_form.php');
+        require_once($CFG->dirroot . '/blocks/panopto/edit_form.php');
+
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $context = \context_course::instance($course->id);
+        $instance = $generator->create_block('panopto', ['parentcontextid' => $context->id]);
+        $teacher = $generator->create_user();
+        $roleid = $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+        $generator->enrol_user($teacher->id, $course->id, $roleid);
+        assign_capability('block/panopto:provision_course', $permission, $roleid, $context->id, true);
+
+        $server = 'panopto.invalid';
+        $key = random_string();
+        set_config('instance_name', 'moodle', 'block_panopto');
+        set_config('server_name1', $server, 'block_panopto');
+        set_config('application_key1', $key, 'block_panopto');
+        \panopto_data::set_course_foldermap($course->id, 'original-folder', $server, $key, 'moodle:' . $course->id);
+
+        $this->setUser($teacher);
+        $page = self::construct_page($course);
+        $block = $page->blocks->find_instance($instance->id);
+        $this->assertTrue($block->user_can_edit());
+        $form = new \block_panopto_edit_form($page->url->out(false), ['page' => $page, 'block' => $block]);
+        $html = $form->render();
+        $this->assertStringNotContainsString('name="config_course"', $html);
+        $this->assertStringContainsString(get_string('role_map_header', 'block_panopto'), $html);
+        $this->assertStringContainsString('name="bui_defaultweight"', $html);
+        $this->assertSame([], $form->validation([], []));
+        $block->instance_config_save(new \stdClass());
+
+        $this->expectException(\core\exception\required_capability_exception::class);
+        try {
+            $block->instance_config_save((object) ['course' => 'replacement-folder']);
+        } finally {
+            $this->assertSame('original-folder', \panopto_data::get_panopto_course_id($course->id));
+            $this->assertFalse($DB->record_exists('block_panopto_old_foldermap', ['moodleid' => $course->id]));
+        }
+    }
+
+    /**
+     * Overrides that remove the role's inherited provisioning permission.
+     *
+     * @return array[]
+     */
+    public static function restricted_provision_permissions(): array {
+        return [
+            'prevent' => [CAP_PREVENT],
+            'prohibit' => [CAP_PROHIBIT],
+        ];
+    }
+
+    /**
      * Construct a course view moodle_page for the given course.
      *
      * @param \stdClass $course

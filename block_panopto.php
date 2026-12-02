@@ -100,8 +100,11 @@ class block_panopto extends block_base {
         );
 
         if (!empty($data->course)) {
+            $courseid = $this->page->course->id;
+            require_capability('block/panopto:provision_course', context_course::instance($courseid));
+
             // Only perform this chunk if we are remapping to a new folder.
-            $panoptodata = new \panopto_data($this->page->course->id);
+            $panoptodata = new \panopto_data($courseid);
 
             if (strcasecmp($panoptodata->sessiongroupid, $data->course) != 0) {
                 $oldsessionid = null;
@@ -118,7 +121,7 @@ class block_panopto extends block_base {
                 $provisioneddata = $panoptodata->provision_course($provisioninginfo, false);
                 if (isset($provisioneddata->Id) && !empty($provisioneddata->Id)) {
                     $panoptodata->update_folder_external_id_with_provider();
-                    \panopto_data::set_panopto_course_id($this->page->course->id, $data->course);
+                    \panopto_data::set_panopto_course_id($courseid, $data->course);
                 } else {
                     $panoptodata->sessiongroupid = $oldsessionid;
                     $provisioninginfo = $panoptodata->get_provisioning_info();
