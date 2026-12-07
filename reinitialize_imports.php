@@ -122,35 +122,38 @@ $urlparams['return_url'] = $returnurl;
 $PAGE->set_url('/blocks/panopto/reinitialize_imports.php', $urlparams);
 $PAGE->set_pagelayout('base');
 
+// Check System context capability before allowing to reinitialize the imports.
+require_capability('block/panopto:provision_multiple', $context);
+
 $mform = new panopto_reinitialize_imports_form($PAGE->url);
+
+$importtitle = get_string('block_global_reinitialize_all_imports', 'block_panopto');
+$PAGE->set_title($importtitle);
+$PAGE->set_heading($importtitle);
+
+$manageblocks = new moodle_url('/admin/blocks.php');
+$panoptosettings = new moodle_url('/admin/settings.php?section=blocksettingpanopto');
+$PAGE->navbar->add(get_string('blocks'), $manageblocks);
+$PAGE->navbar->add(get_string('pluginname', 'block_panopto'), $panoptosettings);
+
+$PAGE->navbar->add($importtitle, new moodle_url($PAGE->url));
 
 if ($mform->is_cancelled()) {
     redirect(new moodle_url($returnurl));
-} else if ($mform->get_data()) {
-    $importtitle = get_string('block_global_reinitialize_all_imports', 'block_panopto');
-    $PAGE->set_pagelayout('base');
-    $PAGE->set_title($importtitle);
-    $PAGE->set_heading($importtitle);
+}
 
-    // System context.
-    require_capability('block/panopto:provision_multiple', $context);
+echo $OUTPUT->header();
 
-    $manageblocks = new moodle_url('/admin/blocks.php');
-    $panoptosettings = new moodle_url('/admin/settings.php?section=blocksettingpanopto');
-    $PAGE->navbar->add(get_string('blocks'), $manageblocks);
-    $PAGE->navbar->add(get_string('pluginname', 'block_panopto'), $panoptosettings);
-
-    $PAGE->navbar->add($importtitle, new moodle_url($PAGE->url));
-
-    echo $OUTPUT->header();
-
+if ($mform->get_data()) {
     reinitialize_all_imports();
 
     echo html_writer::link($returnurl, get_string('back_to_config', 'block_panopto'));
-
-    echo $OUTPUT->footer();
 } else {
+    include(dirname(__FILE__) . '/views/bulk_task_reinitialize_imports_warning.html.php');
+
     $mform->display();
 }
+
+echo $OUTPUT->footer();
 
 /* End of file reinitialize_imports.php */

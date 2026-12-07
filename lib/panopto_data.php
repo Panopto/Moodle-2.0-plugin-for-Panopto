@@ -467,37 +467,54 @@ class panopto_data {
             }
 
             if (isset($courseinfo->Id) && !isset($courseinfo->errormessage)) {
-                $previousmapping = $DB->get_record(
-                    'block_panopto_foldermap',
-                    ['moodleid' => $this->moodlecourseid],
-                    'panopto_id,panopto_server'
-                );
+                $previousmapping = null;
+                $keptmapping = null;
 
-                // A working mapping that is not this folder was saved while this provision ran, for
-                // example a manual provision to another server. Keep it rather than overwrite it.
-                if (
-                    $keepexistingmapping && $previousmapping &&
-                    !empty($previousmapping->panopto_id) &&
-                    !empty(panopto_get_app_key($previousmapping->panopto_server)) &&
-                    (strcasecmp((string) $previousmapping->panopto_id, $courseinfo->Id) !== 0 ||
-                    strcasecmp((string) $previousmapping->panopto_server, (string) $this->servername) !== 0)
+                self::with_foldermap_lock($this->moodlecourseid, function () use (
+                    $courseinfo,
+                    $keepexistingmapping,
+                    &$previousmapping,
+                    &$keptmapping
                 ) {
+                    global $DB;
+
+                    $previousmapping = $DB->get_record(
+                        'block_panopto_foldermap',
+                        ['moodleid' => $this->moodlecourseid],
+                        'id,panopto_id,panopto_server'
+                    );
+
+                    // A working mapping that is not this folder was saved while this provision ran, for
+                    // example a manual provision to another server. Keep it rather than overwrite it.
+                    if (
+                        $keepexistingmapping && $previousmapping &&
+                        !empty($previousmapping->panopto_id) &&
+                        !empty(panopto_get_app_key($previousmapping->panopto_server)) &&
+                        (strcasecmp((string) $previousmapping->panopto_id, $courseinfo->Id) !== 0 ||
+                        strcasecmp((string) $previousmapping->panopto_server, (string) $this->servername) !== 0)
+                    ) {
+                        $keptmapping = $previousmapping;
+                        return;
+                    }
+
+                    // Store the Panopto folder Id in the foldermap table so we know it exists.
+                    self::upsert_course_foldermap(
+                        $this->moodlecourseid,
+                        $courseinfo->Id,
+                        $this->servername,
+                        $this->applicationkey,
+                        $previousmapping
+                    );
+                });
+
+                if ($keptmapping !== null) {
                     self::print_log(
-                        "Course {$this->moodlecourseid} was provisioned to folder {$previousmapping->panopto_id} on " .
-                        "{$previousmapping->panopto_server} while automatic provisioning ran; keeping that mapping."
+                        "Course {$this->moodlecourseid} was provisioned to folder {$keptmapping->panopto_id} on " .
+                        "{$keptmapping->panopto_server} while automatic provisioning ran; keeping that mapping."
                     );
                     $courseinfo->keptexistingmapping = true;
                     return $courseinfo;
                 }
-
-                // Store the Panopto folder Id in the foldermap table so we know it exists.
-                self::set_course_foldermap(
-                    $this->moodlecourseid,
-                    $courseinfo->Id,
-                    $this->servername,
-                    $this->applicationkey,
-                    $provisioninginfo->externalcourseid
-                );
 
                 $this->sessiongroupid = $courseinfo->Id;
 
@@ -1556,16 +1573,46 @@ class panopto_data {
     }
 
     /**
-     *  Set the Panopto ID in the db for the current course
-     *  Called by Moodle block instance config save method, so must be static.
+     * Run a callback while holding the per-course foldermap lock.
+     *
+     * Serializes check-then-write operations on block_panopto_foldermap for a single course so
+     * concurrent provisioning or config saves cannot race into duplicate-key insert failures.
+     *
+     * @param int $moodlecourseid id of the Moodle course.
+     * @param callable $callback operation to run while the lock is held.
+     * @return mixed return value of the callback.
+     */
+    private static function with_foldermap_lock($moodlecourseid, callable $callback) {
+        $lockfactory = \core\lock\lock_config::get_lock_factory('block_panopto_foldermap');
+        $lock = $lockfactory->get_lock('course_' . (int) $moodlecourseid, 10);
+        if (!$lock) {
+            throw new moodle_exception('locktimeout');
+        }
+
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Insert or update the foldermap row for a course. Callers must hold the foldermap lock.
      *
      * @param int $moodlecourseid id of the current Moodle course.
-     * @param int $sessiongroupid the id of the current session group.
-     * @param int $servername name of the server the sessiongroup is located on.
-     * @param int $appkey the appkey needed to access the Identity provider on the server.
-     * @param int $externalcourseid id of the external course.
+     * @param string $sessiongroupid the id of the current session group.
+     * @param string $servername name of the server the sessiongroup is located on.
+     * @param string $appkey the appkey needed to access the Identity provider on the server.
+     * @param stdClass|false|null $oldrecord existing foldermap record if already fetched under the lock.
+     * @return bool|int true on update, new record id on insert.
      */
-    public static function set_course_foldermap($moodlecourseid, $sessiongroupid, $servername, $appkey, $externalcourseid) {
+    private static function upsert_course_foldermap(
+        $moodlecourseid,
+        $sessiongroupid,
+        $servername,
+        $appkey,
+        $oldrecord = null
+    ) {
         global $DB;
         $row = (object) [
             'moodleid' => $moodlecourseid,
@@ -1574,7 +1621,9 @@ class panopto_data {
             'panopto_app_key' => $appkey,
         ];
 
-        $oldrecord = $DB->get_record('block_panopto_foldermap', ['moodleid' => $moodlecourseid]);
+        if ($oldrecord === null) {
+            $oldrecord = $DB->get_record('block_panopto_foldermap', ['moodleid' => $moodlecourseid]);
+        }
 
         if ($oldrecord) {
             $row->id = $oldrecord->id;
@@ -1585,6 +1634,25 @@ class panopto_data {
     }
 
     /**
+     *  Set the Panopto ID in the db for the current course
+     *  Called by Moodle block instance config save method, so must be static.
+     *
+     * @param int $moodlecourseid id of the current Moodle course.
+     * @param int $sessiongroupid the id of the current session group.
+     * @param int $servername name of the server the sessiongroup is located on.
+     * @param int $appkey the appkey needed to access the Identity provider on the server.
+     * @param int $externalcourseid id of the external course.
+     */
+    public static function set_course_foldermap($moodlecourseid, $sessiongroupid, $servername, $appkey, $externalcourseid) {
+        return self::with_foldermap_lock(
+            $moodlecourseid,
+            function () use ($moodlecourseid, $sessiongroupid, $servername, $appkey) {
+                return self::upsert_course_foldermap($moodlecourseid, $sessiongroupid, $servername, $appkey);
+            }
+        );
+    }
+
+    /**
      * Set the Panopto ID in the db for the current course
      * Called by Moodle block instance config save method, so must be static.
      *
@@ -1592,18 +1660,20 @@ class panopto_data {
      * @param int $sessiongroupid the id of the current session group
      */
     public static function set_panopto_course_id($moodlecourseid, $sessiongroupid) {
-        global $DB;
-        if ($DB->get_records('block_panopto_foldermap', ['moodleid' => $moodlecourseid])) {
-            return $DB->set_field(
-                'block_panopto_foldermap',
-                'panopto_id',
-                $sessiongroupid,
-                ['moodleid' => $moodlecourseid]
-            );
-        } else {
-            $row = (object) ['moodleid' => $moodlecourseid, 'panopto_id' => $sessiongroupid];
-            return $DB->insert_record('block_panopto_foldermap', $row);
-        }
+        return self::with_foldermap_lock($moodlecourseid, function () use ($moodlecourseid, $sessiongroupid) {
+            global $DB;
+            if ($DB->get_records('block_panopto_foldermap', ['moodleid' => $moodlecourseid])) {
+                return $DB->set_field(
+                    'block_panopto_foldermap',
+                    'panopto_id',
+                    $sessiongroupid,
+                    ['moodleid' => $moodlecourseid]
+                );
+            } else {
+                $row = (object) ['moodleid' => $moodlecourseid, 'panopto_id' => $sessiongroupid];
+                return $DB->insert_record('block_panopto_foldermap', $row);
+            }
+        });
     }
 
     /**
@@ -1613,18 +1683,20 @@ class panopto_data {
      * @param string $panoptoservername the name of the Panopto server
      */
     public static function set_panopto_server_name($moodlecourseid, $panoptoservername) {
-        global $DB;
-        if ($DB->get_records('block_panopto_foldermap', ['moodleid' => $moodlecourseid])) {
-            return $DB->set_field(
-                'block_panopto_foldermap',
-                'panopto_server',
-                $panoptoservername,
-                ['moodleid' => $moodlecourseid]
-            );
-        } else {
-            $row = (object) ['moodleid' => $moodlecourseid, 'panopto_server' => $panoptoservername];
-            return $DB->insert_record('block_panopto_foldermap', $row);
-        }
+        return self::with_foldermap_lock($moodlecourseid, function () use ($moodlecourseid, $panoptoservername) {
+            global $DB;
+            if ($DB->get_records('block_panopto_foldermap', ['moodleid' => $moodlecourseid])) {
+                return $DB->set_field(
+                    'block_panopto_foldermap',
+                    'panopto_server',
+                    $panoptoservername,
+                    ['moodleid' => $moodlecourseid]
+                );
+            } else {
+                $row = (object) ['moodleid' => $moodlecourseid, 'panopto_server' => $panoptoservername];
+                return $DB->insert_record('block_panopto_foldermap', $row);
+            }
+        });
     }
 
     /**
@@ -1634,18 +1706,20 @@ class panopto_data {
      * @param string $panoptoappkey
      */
     public static function set_panopto_app_key($moodlecourseid, $panoptoappkey) {
-        global $DB;
-        if ($DB->get_records('block_panopto_foldermap', ['moodleid' => $moodlecourseid])) {
-            return $DB->set_field(
-                'block_panopto_foldermap',
-                'panopto_app_key',
-                $panoptoappkey,
-                ['moodleid' => $moodlecourseid]
-            );
-        } else {
-            $row = (object) ['moodleid' => $moodlecourseid, 'panopto_app_key' => $panoptoappkey];
-            return $DB->insert_record('block_panopto_foldermap', $row);
-        }
+        return self::with_foldermap_lock($moodlecourseid, function () use ($moodlecourseid, $panoptoappkey) {
+            global $DB;
+            if ($DB->get_records('block_panopto_foldermap', ['moodleid' => $moodlecourseid])) {
+                return $DB->set_field(
+                    'block_panopto_foldermap',
+                    'panopto_app_key',
+                    $panoptoappkey,
+                    ['moodleid' => $moodlecourseid]
+                );
+            } else {
+                $row = (object) ['moodleid' => $moodlecourseid, 'panopto_app_key' => $panoptoappkey];
+                return $DB->insert_record('block_panopto_foldermap', $row);
+            }
+        });
     }
 
     /**

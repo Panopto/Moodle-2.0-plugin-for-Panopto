@@ -444,5 +444,23 @@ function xmldb_block_panopto_upgrade($oldversion = 0) {
         upgrade_block_savepoint(true, 2026092100, 'panopto');
     }
 
+    if ($oldversion < 2026111000.01) {
+        // A course must link to a single Panopto folder, so make the moodleid index unique.
+        // Courses linked to more than one folder keep their oldest link, and the others are
+        // moved to block_panopto_old_foldermap. The admin is told which ones.
+        require_once(__DIR__ . '/upgradelib.php');
+        $duplicates = block_panopto_upgrade_unique_foldermap_moodleid();
+
+        if (!empty($duplicates)) {
+            echo $OUTPUT->notification(
+                get_string('foldermap_duplicates_resolved', 'block_panopto', implode(', ', $duplicates)),
+                'notifywarning'
+            );
+        }
+
+        // Panopto savepoint reached.
+        upgrade_block_savepoint(true, 2026111000.01, 'panopto');
+    }
+
     return true;
 }

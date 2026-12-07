@@ -18,7 +18,7 @@
             <KEY NAME="primary" TYPE="primary" FIELDS="id" COMMENT="Primary key for test"/>
         </KEYS>
         <INDEXES>
-            <INDEX NAME="mdl_blocpanofold_moo_ix" UNIQUE="false" FIELDS="moodleid" COMMENT="index on moodle course id"/>
+            <INDEX NAME="mdl_blocpanofold_moo_ix" UNIQUE="true" FIELDS="moodleid" COMMENT="unique index on moodle course id, a course maps to one folder"/>
             <INDEX NAME="mdl_blocpanofold_pan_ix" UNIQUE="false" FIELDS="panopto_server" COMMENT="index on panopto_server"/>
         </INDEXES>
     </TABLE>
