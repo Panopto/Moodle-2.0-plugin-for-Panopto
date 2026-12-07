@@ -441,9 +441,9 @@ function panopto_bulk_sanitize_and_get_mappings($params, $skipimports) {
                     }
 
                     \panopto_data::print_log(
-                        get_string('bulk_task_version_error', 'block_panopto') . '\n' .
-                        get_string('impacted_server', 'block_panopto', $oldpanoptocourse->panopto->servername) . '\n' .
-                        get_string('minimum_required_version', 'block_panopto', \panopto_data::$requiredpanoptoversion) . '\n' .
+                        get_string('bulk_task_version_error', 'block_panopto') . "\n" .
+                        get_string('impacted_server', 'block_panopto', $oldpanoptocourse->panopto->servername) . "\n" .
+                        get_string('minimum_required_version', 'block_panopto', \panopto_data::$requiredpanoptoversion) . "\n" .
                         get_string('current_version', 'block_panopto', $activepanoptoserverversion)
                     );
                 }
